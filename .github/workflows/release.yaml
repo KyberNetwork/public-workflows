@@ -1,0 +1,110 @@
+name: Release
+
+# Computes the next vX.Y.Z tag and creates a GitHub release for it.
+# Bump: `version` if set, else #major/#minor/#patch/#none in commit messages since the last tag, else `version_bump`.
+# Caller must grant: contents: write.
+# Tags/releases made with GITHUB_TOKEN do not trigger other workflows; chain follow-up jobs on the `version` output.
+
+on:
+  workflow_call:
+    inputs:
+      service:
+        description: 'Service repo name'
+        type: string
+        required: true
+      service_name:
+        description: 'Service name in repo release title. Default to service'
+        type: string
+      version_bump:
+        description: 'Version bump type: major, minor or patch'
+        type: string
+        default: patch
+      version:
+        description: 'Release version (optional, overrides version_bump)'
+        type: string
+      create_tag:
+        description: 'Whether to create tag and release'
+        type: boolean
+        default: true
+      release_name:
+        description: 'Custom release name'
+        type: string
+      release_body:
+        description: 'Custom release body'
+        type: string
+    outputs:
+      version:
+        description: 'Released version, e.g. v1.2.3'
+        value: ${{ jobs.prepare.outputs.version }}
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: version
+        name: Compute version to release
+        env:
+          VERSION: ${{ inputs.version }}
+          DEFAULT_BUMP: ${{ inputs.version_bump }}
+        run: |
+          set -euo pipefail
+          if [ -n "$VERSION" ]; then
+            echo "version=v${VERSION#v}" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          tag=$(git for-each-ref --sort=-v:refname --format '%(refname:lstrip=2)' refs/tags |
+            grep -E '^v?[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+          if [ -n "$tag" ]; then
+            [ "$(git rev-list -n 1 "$tag")" != "$(git rev-parse HEAD)" ] ||
+              { echo "::error::No new commits since $tag"; exit 1; }
+            log=$(git log "$tag..HEAD" --format=%B)
+          else
+            tag=0.0.0
+            log=$(git log --format=%B)
+          fi
+          case "$log" in
+            *'#major'*) bump='major' ;;
+            *'#minor'*) bump='minor' ;;
+            *'#patch'*) bump='patch' ;;
+            *'#none'*) echo "::error::#none found in commit messages since $tag"; exit 1 ;;
+            *) bump=$DEFAULT_BUMP ;;
+          esac
+          IFS=. read -r major minor patch <<<"${tag#v}"
+          case "$bump" in
+            major) major=$((major + 1)); minor=0; patch=0 ;;
+            minor) minor=$((minor + 1)); patch=0 ;;
+            patch) patch=$((patch + 1)) ;;
+            *) echo "::error::Invalid version_bump: $bump"; exit 1 ;;
+          esac
+          echo "Last tag: $tag, bump: $bump"
+          echo "version=v$major.$minor.$patch" >> "$GITHUB_OUTPUT"
+
+  tag:
+    runs-on: ubuntu-latest
+    needs: prepare
+    if: inputs.create_tag
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: softprops/action-gh-release@b4309332981a82ec1c5618f44dd2e27cc8bfbfda # v3.0.0
+        with:
+          body: ${{ inputs.release_body }}
+          name: ${{ inputs.release_name ||
+              format('{0} {1}', inputs.service_name || inputs.service, env.VERSION) }}
+          tag_name: ${{ env.VERSION }}
+          target_commitish: ${{ github.sha }}
+          token: ${{ github.token }}
+          generate_release_notes: true

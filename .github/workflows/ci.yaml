@@ -1,0 +1,144 @@
+name: CI
+
+# golangci-lint + go test, and on same-repo PRs a coverage diff comment vs the base branch.
+# Caller must grant: contents: read, pull-requests: write.
+
+on:
+  workflow_call:
+    inputs:
+      golangci-lint-version:
+        description: 'Version of golangci-lint'
+        type: string
+        default: v2.4
+      env:
+        description: 'A set of environment variables in JSON format'
+        type: string
+        default: '{}'
+
+permissions:
+  contents: read
+
+env: ${{ fromJSON(inputs.env) }}
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: 'go.mod'
+          cache: false
+      - uses: golangci/golangci-lint-action@1e7e51e771db61008b38414a730f564565cf7c20 # v9.2.0
+        with:
+          version: ${{ inputs.golangci-lint-version }}
+          args: --timeout=10m
+
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      cov: ${{ steps.cov.outputs.cov }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: 'go.mod'
+      - name: Run tests
+        run: |
+          go test -race -parallel 128 -p 32 -cover -vet=off ./... >cover.out || EC=$?;
+          { echo -e '<details>\n<summary>New test result:</summary>\n\n```'
+            cat cover.out; } | tee -a "$GITHUB_STEP_SUMMARY"; (exit "${EC:-0}")
+      - id: cov
+        name: Get coverage
+        run: |
+          {
+            echo 'cov<<EOF'
+            <cover.out grep -v 'no test files' |
+              awk '{printf "%s b %.2f\n", $2, $5}'
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+  test_base:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    outputs:
+      cov: ${{ steps.cov.outputs.cov }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: 'go.mod'
+      - id: cov
+        name: Get coverage
+        run: |
+          echo -e '<details>\n<summary>Base test result:</summary>\n\n```' >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo 'cov<<EOF'
+            go test -race -parallel 128 -p 32 -cover -vet=off ./... |
+              tee -a "$GITHUB_STEP_SUMMARY" |
+              grep -v 'no test files' |
+              awk '{printf "%s a %.2f\n", $2, $5}'
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+  test_coverage:
+    runs-on: ubuntu-latest
+    needs: [test, test_base]
+    # Fork PRs get a read-only token, so the comment is skipped for them.
+    if: github.event_name == 'pull_request' && !cancelled() && needs.test.result == 'success' && github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name
+    permissions:
+      pull-requests: write
+    steps:
+      - id: cov
+        name: Generate coverage report
+        env:
+          BASE_COV: ${{ needs.test_base.outputs.cov }}
+          HEAD_COV: ${{ needs.test.outputs.cov }}
+        run: |
+          {
+            echo 'report<<EOF'
+            <<<"$BASE_COV"$'\n'"$HEAD_COV" sort |
+              awk 'function diff(a, b) {
+                  if (!a && !b) { return }
+                  printf("| %s | %.2f%% | %.2f%% | %s |\n", pkg, a, b, (a && b < a) ? ":x:" : ":heavy_check_mark:")
+                }
+
+                BEGIN { print("<details>\n<summary>Test coverage changes:</summary>\n\n" \
+                  "| Package | Before | After | Diff |\n" \
+                  "| ------- | -----: | ----: | ---- |")
+                }
+
+                $1 != pkg {
+                  diff(a, b)
+                  a = b = ""
+                  pkg = $1
+                }
+                $2 == "a" { a = $3 }
+                $2 == "b" { b = $3 }
+
+                END {
+                  diff(a, b)
+                  print("</details>")
+                }' | tee -a "$GITHUB_STEP_SUMMARY"
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+      - name: Comment PR
+        uses: thollander/actions-comment-pull-request@24bffb9b452ba05a4f3f77933840a6a841d1b32b # v3.0.1
+        with:
+          github-token: ${{ github.token }}
+          message: ${{ steps.cov.outputs.report }}
+          pr-number: ${{ github.event.pull_request.number }}
+          comment-tag: cov

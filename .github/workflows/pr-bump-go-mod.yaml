@@ -1,0 +1,96 @@
+name: PR to bump Go module version
+
+# Opens a PR in each target repo (same owner) bumping this module to `version`.
+# GITHUB_TOKEN cannot write to other repos, so `bump-token` is required: a token with
+# contents + pull-requests write on the target repos (and read on their private Go deps).
+
+on:
+  workflow_call:
+    inputs:
+      repos:
+        description: 'JSON array of repos (same owner) to raise bump PRs to'
+        type: string
+        required: true
+      version:
+        description: 'Module version to bump to. Default to the triggering tag (github.ref_name)'
+        type: string
+      module:
+        description: 'Go module path. Default to github.com/<this repository>'
+        type: string
+    secrets:
+      bump-token:
+        description: 'Token with write access to the target repos'
+        required: true
+      gpg-private-key:
+        description: 'Optional GPG private key to sign the bump commit'
+        required: false
+      gpg-fingerprint:
+        description: 'Fingerprint of gpg-private-key'
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        repo: ${{ fromJson(inputs.repos) }}
+    env:
+      MOD: ${{ inputs.module || format('github.com/{0}', github.repository) }}
+      VER: ${{ inputs.version || github.ref_name }}
+      SOURCE: ${{ github.event.repository.name }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: ${{ github.repository_owner }}/${{ matrix.repo }}
+          token: ${{ secrets.bump-token }}
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: 'go.mod'
+      - name: Bump version
+        env:
+          BUMP_TOKEN: ${{ secrets.bump-token }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          git config --global url."https://x-access-token:${BUMP_TOKEN}@github.com/".insteadOf https://github.com/
+          go env -w GOPRIVATE="github.com/$OWNER"
+          try=0
+          while out=$(go get "$MOD@$VER" 2>&1); EC=$?; echo "$out"; [ $EC -ne 0 ]; do
+            sed -i -E '\%^(require)?\s*'"$(<<<"$out" grep -oP 'go: \K[^@]+')"'\s+\S+$%d' go.mod
+            [ $((++try)) -gt 3 ] && exit 1
+          done
+          go mod tidy
+      - name: Check GPG key
+        id: gpg
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.gpg-private-key }}
+        run: echo "enabled=$([ -n "$GPG_PRIVATE_KEY" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - if: steps.gpg.outputs.enabled == 'true'
+        uses: crazy-max/ghaction-import-gpg@2dc316deee8e90f13e1a351ab510b4d5bc0c82cd # v7.0.0
+        with:
+          gpg_private_key: ${{ secrets.gpg-private-key }}
+          git_user_signingkey: true
+          git_commit_gpgsign: true
+          fingerprint: ${{ secrets.gpg-fingerprint }}
+      - id: pr
+        uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+        with:
+          token: ${{ secrets.bump-token }}
+          commit-message: 'chore: bump ${{ env.SOURCE }} to ${{ env.VER }}'
+          committer: kyber-ci-bot <kyber-ci-bot@users.noreply.github.com>
+          branch: chore/bump_${{ env.SOURCE }}
+          delete-branch: true
+          title: 'chore: bump ${{ env.SOURCE }} to ${{ env.VER }}'
+          body: |
+            * chore: bump ${{ env.SOURCE }} to ${{ env.VER }}
+
+            *PR triggered by [pr-bump-go-mod.yaml](https://github.com/KyberNetwork/public-workflows/blob/main/.github/workflows/pr-bump-go-mod.yaml) at ${{ github.event.repository.html_url }}/actions/runs/${{ github.run_id }}*
+      - name: Write summary
+        env:
+          PR_URL: ${{ steps.pr.outputs.pull-request-url }}
+        run: echo "Raised PR at $PR_URL" >> "$GITHUB_STEP_SUMMARY"
