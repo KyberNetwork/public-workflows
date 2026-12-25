@@ -1,0 +1,34 @@
+name: self-check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: self-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  self-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Forbidden references
+        run: |
+          if grep -rnE --exclude=self-check.yaml 'self-hosted|buildkit|gcr\.io|kyber-operation|secrets: inherit|GH_PAT' .github/workflows; then
+            echo "::error::Internal infra or secret references are not allowed in this repo"
+            exit 1
+          fi
+
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color
+
+      - name: zizmor
+        run: pipx run zizmor==1.33.1 --offline --min-severity=low --format=github .github/workflows
