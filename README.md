@@ -10,7 +10,8 @@ Reusable GitHub Actions workflows for KyberNetwork **public** Go repositories.
   A workflow that cannot work with `GITHUB_TOKEN` declares an explicitly named secret; callers pass only that secret.
 - Third-party actions are pinned to full commit SHAs.
 
-Pin the reference in callers: `@main`, or a commit SHA for stricter control.
+Pin callers to a release commit SHA with the tag as a comment, e.g. `@<sha> # v1.0.0`. Do not use `@main`.
+Release tags `v*` are immutable (cannot be moved or deleted). Enable Dependabot `github-actions` in callers to get bump PRs for new releases.
 
 A caller must grant at least the permissions the called jobs request, otherwise the run fails at startup.
 
@@ -26,7 +27,7 @@ permissions:
 
 jobs:
   ci:
-    uses: KyberNetwork/public-workflows/.github/workflows/ci.yaml@main
+    uses: KyberNetwork/public-workflows/.github/workflows/ci.yaml@<sha> # v1.0.0
     permissions:
       contents: read
       pull-requests: write
@@ -42,7 +43,7 @@ golangci-lint only.
 ```yaml
 jobs:
   lint:
-    uses: KyberNetwork/public-workflows/.github/workflows/lint.yaml@main
+    uses: KyberNetwork/public-workflows/.github/workflows/lint.yaml@<sha> # v1.0.0
     permissions:
       contents: read
       pull-requests: read
@@ -73,7 +74,7 @@ on:
 
 jobs:
   release:
-    uses: KyberNetwork/public-workflows/.github/workflows/release.yaml@main
+    uses: KyberNetwork/public-workflows/.github/workflows/release.yaml@<sha> # v1.0.0
     permissions:
       contents: write
     with:
@@ -93,7 +94,7 @@ not possible with `GITHUB_TOKEN`, so it requires the named secret `bump-token`.
 ```yaml
 jobs:
   bump:
-    uses: KyberNetwork/public-workflows/.github/workflows/pr-bump-go-mod.yaml@main
+    uses: KyberNetwork/public-workflows/.github/workflows/pr-bump-go-mod.yaml@<sha> # v1.0.0
     permissions:
       contents: read
     with:
