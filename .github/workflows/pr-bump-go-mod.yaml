@@ -45,12 +45,12 @@ jobs:
       VER: ${{ inputs.version || github.ref_name }}
       SOURCE: ${{ github.event.repository.name }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ github.repository_owner }}/${{ matrix.repo }}
           token: ${{ secrets.bump-token }}
           persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: 'go.mod'
       - name: Bump version
@@ -72,14 +72,14 @@ jobs:
           GPG_PRIVATE_KEY: ${{ secrets.gpg-private-key }}
         run: echo "enabled=$([ -n "$GPG_PRIVATE_KEY" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - if: steps.gpg.outputs.enabled == 'true'
-        uses: crazy-max/ghaction-import-gpg@2dc316deee8e90f13e1a351ab510b4d5bc0c82cd # v7.0.0
+        uses: crazy-max/ghaction-import-gpg@a5df6135843fedd691afbe38f541d68ee155b7fb # v7.1.0
         with:
           gpg_private_key: ${{ secrets.gpg-private-key }}
           git_user_signingkey: true
           git_commit_gpgsign: true
           fingerprint: ${{ secrets.gpg-fingerprint }}
       - id: pr
-        uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         with:
           token: ${{ secrets.bump-token }}
           commit-message: 'chore: bump ${{ env.SOURCE }} to ${{ env.VER }}'
